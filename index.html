@@ -52,7 +52,7 @@ function moveJoy(e){let r=stick.getBoundingClientRect(),dx=e.clientX-(r.left+r.w
 document.getElementById('fire').addEventListener('pointerdown',e=>{e.preventDefault();shoot()});
 document.getElementById('left').addEventListener('pointerdown',()=>turn=-1);document.getElementById('left').addEventListener('pointerup',()=>turn=0);
 document.getElementById('right').addEventListener('pointerdown',()=>turn=1);document.getElementById('right').addEventListener('pointerup',()=>turn=0);
-function update(dt){if(dead)return;let f=(keys.w||keys.arrowup?-1:0)+(keys.s||keys.arrowdown?1:0)-joy.y;let side=(keys.d?1:0)-(keys.a?1:0)+joy.x;let rot=(keys.arrowright?1:0)-(keys.arrowleft?1:0)+turn;player.a+=rot*2.2*dt;
+function update(dt){if(dead)return;let f=(keys.w||keys.arrowup?-1:0)+(keys.s||keys.arrowdown?1:0)+joy.y;let side=(keys.d?1:0)-(keys.a?1:0)+joy.x;let rot=(keys.arrowright?1:0)-(keys.arrowleft?1:0)+turn;player.a+=rot*2.2*dt;
 let vx=Math.cos(player.a)*(-f)+Math.cos(player.a+Math.PI/2)*side,vy=Math.sin(player.a)*(-f)+Math.sin(player.a+Math.PI/2)*side;let mag=Math.hypot(vx,vy);if(mag){vx=vx/mag*2.5*dt;vy=vy/mag*2.5*dt;let nx=player.x+vx,ny=player.y+vy;if(!wall(nx,player.y))player.x=nx;if(!wall(player.x,ny))player.y=ny}
 }
 function draw(){ctx.fillStyle='#15152a';ctx.fillRect(0,0,W,H/2);let sky=ctx.createLinearGradient(0,0,0,H/2);sky.addColorStop(0,'#161329');sky.addColorStop(1,'#665078');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H/2);let floor=ctx.createLinearGradient(0,H/2,0,H);floor.addColorStop(0,'#40334d');floor.addColorStop(1,'#111019');ctx.fillStyle=floor;ctx.fillRect(0,H/2,W,H/2);
