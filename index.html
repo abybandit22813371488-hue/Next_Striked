@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#100d20"><title>NEXT STRIKE — Alpha 0.1</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#090812;color:#fff;font-family:Arial,sans-serif;touch-action:none}
+#game{display:block;width:100%;height:100%;background:#090812}
+#hud{position:fixed;inset:0;pointer-events:none}
+.top{position:absolute;top:12px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;text-shadow:0 2px 8px #000}
+.logo{font-weight:900;letter-spacing:2px;color:#d7b5ff}.stats{font-weight:bold;font-size:14px}
+#hint{position:absolute;top:52px;left:14px;font-size:12px;color:#d8d0e8;text-shadow:0 1px 4px #000}
+#cross{position:absolute;left:50%;top:50%;width:20px;height:20px;transform:translate(-50%,-50%)}
+#cross:before,#cross:after{content:"";position:absolute;background:#fff;box-shadow:0 0 5px #c9a0ff}
+#cross:before{width:2px;height:20px;left:9px}#cross:after{height:2px;width:20px;top:9px}
+#message{position:absolute;top:44%;width:100%;text-align:center;font-weight:bold;font-size:22px;color:#e8d8ff;text-shadow:0 2px 10px #000}
+#controls{position:fixed;inset:0;pointer-events:none}
+#stick{position:absolute;left:22px;bottom:28px;width:124px;height:124px;border:2px solid #c9a4ff88;border-radius:50%;background:#5e3d7b33;pointer-events:auto}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#c9a4ff99;border:2px solid #fff8}
+.btn{position:absolute;right:24px;border:1px solid #e5caffaa;background:#6c3fae99;color:white;border-radius:50%;font-weight:bold;pointer-events:auto}
+#fire{bottom:38px;width:82px;height:82px;font-size:15px}#left{bottom:134px;right:112px;width:54px;height:54px}#right{bottom:134px;right:42px;width:54px;height:54px}
+#restart{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:auto;border:0;border-radius:12px;padding:12px 20px;background:#9c62e8;color:white;font-weight:bold;display:none}
+@media(min-width:800px){#controls{display:none}#hint:after{content:" • Клик мышью для захвата указателя"}}
+</style></head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div class="top"><div class="logo">NEXT STRIKE</div><div class="stats">HP <span id="hp">100</span>　 УСТРАНЕНИЯ <span id="kills">0</span></div></div>
+<div id="hint">ALPHA 0.1 · ТРЕНИРОВОЧНАЯ АРЕНА</div><div id="cross"></div><div id="message"></div><button id="restart">ЕЩЁ РАЗ</button></div>
+<div id="controls"><div id="stick"><div id="knob"></div></div><button class="btn" id="fire">ОГОНЬ</button><button class="btn" id="left">◀</button><button class="btn" id="right">▶</button></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const hpEl=document.getElementById('hp'),killsEl=document.getElementById('kills'),msg=document.getElementById('message'),restart=document.getElementById('restart');
+let W=0,H=0,player={x:3.5,y:3.5,a:0,hp:100},kills=0,dead=false,shots=0;
+const map=["##########","#........#","#..##....#","#........#","#....#...#","#........#","#..#.....#","#........#","##########"];
+let bots=[];
+function spawn(){bots=[];for(let i=0;i<5;i++)bots.push({x:6.5+(i%2)*.7,y:2.1+Math.floor(i/2)*1.35,alive:true,flash:0});}
+function resize(){W=canvas.width=innerWidth*devicePixelRatio;H=canvas.height=innerHeight*devicePixelRatio;ctx.setTransform(1,0,0,1,0,0)}
+addEventListener('resize',resize);resize();spawn();
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key===' ')shoot()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('click',()=>{if(innerWidth>800&&canvas.requestPointerLock)canvas.requestPointerLock()});
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas)player.a+=e.movementX*.0025});
+canvas.addEventListener('pointerdown',e=>{if(innerWidth>800)shoot()});
+function wall(x,y){return !map[Math.floor(y)]||map[Math.floor(y)][Math.floor(x)]!==' .'.trim()}
+function ray(angle){let d=0;while(d<18){d+=.025;let x=player.x+Math.cos(angle)*d,y=player.y+Math.sin(angle)*d;if(wall(x,y))return d}return 18}
+function shoot(){if(dead)return;shots++;let best=null,bd=99;for(const b of bots){if(!b.alive)continue;let dx=b.x-player.x,dy=b.y-player.y,dist=Math.hypot(dx,dy),ang=Math.atan2(dy,dx)-player.a;while(ang>Math.PI)ang-=Math.PI*2;while(ang< -Math.PI)ang+=Math.PI*2;if(Math.abs(ang)<.13&&dist<ray(player.a)+.1&&dist<bd){best=b;bd=dist}}if(best){best.alive=false;kills++;killsEl.textContent=kills;msg.textContent='ПОПАДАНИЕ!'}else{msg.textContent=''}setTimeout(()=>{if(!dead)msg.textContent=''},450)}
+let joy={x:0,y:0},turn=0;
+const stick=document.getElementById('stick'),knob=document.getElementById('knob');let active=false;
+stick.addEventListener('pointerdown',e=>{active=true;stick.setPointerCapture(e.pointerId);moveJoy(e)});
+stick.addEventListener('pointermove',e=>{if(active)moveJoy(e)});stick.addEventListener('pointerup',()=>{active=false;joy={x:0,y:0};knob.style.transform='translate(0,0)'});
+function moveJoy(e){let r=stick.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),m=Math.max(1,Math.hypot(dx,dy)),s=Math.min(1,43/m);joy={x:dx/m*s,y:dy/m*s};knob.style.transform='translate('+joy.x*43+'px,'+joy.y*43+'px)'}
+document.getElementById('fire').addEventListener('pointerdown',e=>{e.preventDefault();shoot()});
+document.getElementById('left').addEventListener('pointerdown',()=>turn=-1);document.getElementById('left').addEventListener('pointerup',()=>turn=0);
+document.getElementById('right').addEventListener('pointerdown',()=>turn=1);document.getElementById('right').addEventListener('pointerup',()=>turn=0);
+function update(dt){if(dead)return;let f=(keys.w||keys.arrowup?-1:0)+(keys.s||keys.arrowdown?1:0)-joy.y;let side=(keys.d?1:0)-(keys.a?1:0)+joy.x;let rot=(keys.arrowright?1:0)-(keys.arrowleft?1:0)+turn;player.a+=rot*2.2*dt;
+let vx=Math.cos(player.a)*(-f)+Math.cos(player.a+Math.PI/2)*side,vy=Math.sin(player.a)*(-f)+Math.sin(player.a+Math.PI/2)*side;let mag=Math.hypot(vx,vy);if(mag){vx=vx/mag*2.5*dt;vy=vy/mag*2.5*dt;let nx=player.x+vx,ny=player.y+vy;if(!wall(nx,player.y))player.x=nx;if(!wall(player.x,ny))player.y=ny}
+}
+function draw(){ctx.fillStyle='#15152a';ctx.fillRect(0,0,W,H/2);let sky=ctx.createLinearGradient(0,0,0,H/2);sky.addColorStop(0,'#161329');sky.addColorStop(1,'#665078');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H/2);let floor=ctx.createLinearGradient(0,H/2,0,H);floor.addColorStop(0,'#40334d');floor.addColorStop(1,'#111019');ctx.fillStyle=floor;ctx.fillRect(0,H/2,W,H/2);
+let cols=Math.ceil(W/3),z=[];for(let i=0;i<cols;i++){let a=player.a+(i/cols-.5)*1.15,d=ray(a),correct=d*Math.cos(a-player.a);z[i]=correct;let hh=Math.min(H,H/(correct+.001)),shade=Math.max(25,155-correct*15);ctx.fillStyle='rgb('+Math.floor(shade*.8)+','+Math.floor(shade*.68)+','+Math.floor(shade)+')';ctx.fillRect(i*3,(H-hh)/2,3,hh)}
+let visible=bots.filter(b=>b.alive).map(b=>{let dx=b.x-player.x,dy=b.y-player.y,dist=Math.hypot(dx,dy),a=Math.atan2(dy,dx)-player.a;while(a>Math.PI)a-=Math.PI*2;while(a< -Math.PI)a+=Math.PI*2;return {b,dist,a}}).filter(o=>Math.abs(o.a)<.8).sort((a,b)=>b.dist-a.dist);
+for(const o of visible){let sx=(.5+o.a/1.15)*W,sz=H/(o.dist+.2)*.52,idx=Math.floor(sx/3);if(idx>=0&&idx<z.length&&o.dist<z[idx]+.1){ctx.fillStyle='#17121d';ctx.fillRect(sx-sz*.22,H/2-sz*.2,sz*.44,sz*.72);ctx.fillStyle='#d9b7a8';ctx.beginPath();ctx.arc(sx,H/2-sz*.32,sz*.17,0,Math.PI*2);ctx.fill();ctx.fillStyle='#b34b79';ctx.fillRect(sx-sz*.3,H/2+sz*.1,sz*.6,sz*.36);ctx.fillStyle='#fff';ctx.fillRect(sx-sz*.12,H/2-sz*.35,sz*.05,sz*.04);ctx.fillRect(sx+sz*.07,H/2-sz*.35,sz*.05,sz*.04)}}
+ctx.fillStyle='#24202c';ctx.fillRect(W*.43,H*.83,W*.14,H*.17);ctx.fillStyle='#777080';ctx.fillRect(W*.485,H*.77,W*.03,H*.12);ctx.fillStyle='#d3c6e2';ctx.fillRect(W*.495,H*.75,W*.01,H*.05);
+if(!bots.some(b=>b.alive)){msg.textContent='АРЕНА ОЧИЩЕНА!';}
+}
+let last=performance.now();function loop(t){let dt=Math.min(.04,(t-last)/1000);last=t;update(dt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+restart.onclick=()=>{player={x:3.5,y:3.5,a:0,hp:100};kills=0;killsEl.textContent='0';dead=false;msg.textContent='';restart.style.display='none';spawn()};
+})();
+</script></body></html>
