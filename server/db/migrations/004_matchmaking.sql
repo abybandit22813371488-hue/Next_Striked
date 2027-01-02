@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS matchmaking_queue (
     matched_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_matchmaking_entry_per_account
-  ON matchmaking_queue(account_id) WHERE status IN ('waiting','matched');
+  ON matchmaking_queue(account_id) WHERE status='waiting';
 CREATE INDEX IF NOT EXISTS matchmaking_waiting_pool_idx
   ON matchmaking_queue(rating_mode,queued_at) WHERE status='waiting';
 CREATE INDEX IF NOT EXISTS matchmaking_rating_pool_idx
