@@ -119,6 +119,79 @@ const route = async (req, res) => {
       const q=await pool.query("SELECT a.account_id,a.nickname FROM friendships f JOIN accounts a ON a.account_id=CASE WHEN f.account_low=$1 THEN f.account_high ELSE f.account_low END WHERE f.account_low=$1 OR f.account_high=$1 ORDER BY a.nickname",[me]);
       return json(res,200,{friends:q.rows.map(x=>({id:String(x.account_id),nickname:x.nickname,status:"unknown"})),presenceNote:"Live online status requires the realtime presence gateway."});
     }
+
+    if(req.method==="POST" && url.pathname==="/v1/lobbies") {
+      const b=await body(req), queueType=b.queueType;
+      if(!["ranked_5v5","faceit_5v5","team_deathmatch","private"].includes(queueType)) return json(res,400,{error:"Unsupported queueType."});
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const active=await c.query("SELECT lobby_id FROM lobby_members WHERE account_id=$1 AND left_at IS NULL",[me]);
+        if(active.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"You are already in an active lobby.",lobbyId:active.rows[0].lobby_id});}
+        const l=await c.query("INSERT INTO lobbies(host_id,queue_type) VALUES($1,$2) RETURNING lobby_id,queue_type,status,created_at",[me,queueType]);
+        await c.query("INSERT INTO lobby_members(lobby_id,account_id,team,ready) VALUES($1,$2,1,false)",[l.rows[0].lobby_id,me]);
+        await c.query("COMMIT"); return json(res,201,{lobby:{id:l.rows[0].lobby_id,queueType,status:l.rows[0].status,hostId:String(me),players:[{id:String(me),team:1,ready:false}]}});
+      }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+    }
+    const lobbyMatch=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})$/i);
+    if(req.method==="GET" && lobbyMatch) {
+      const q=await pool.query("SELECT l.lobby_id,l.host_id,l.queue_type,l.status,l.created_at,m.account_id,m.team,m.ready,a.nickname FROM lobbies l LEFT JOIN lobby_members m ON m.lobby_id=l.lobby_id AND m.left_at IS NULL LEFT JOIN accounts a ON a.account_id=m.account_id WHERE l.lobby_id=$1 ORDER BY m.joined_at",[lobbyMatch[1]]);
+      if(!q.rowCount) return json(res,404,{error:"Lobby not found."});
+      const x=q.rows[0]; return json(res,200,{lobby:{id:x.lobby_id,hostId:String(x.host_id),queueType:x.queue_type,status:x.status,createdAt:x.created_at,players:q.rows.filter(v=>v.account_id!==null).map(v=>({id:String(v.account_id),nickname:v.nickname,team:v.team,ready:v.ready})),maxPlayers:10}});
+    }
+    const joinLobby=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})\/join$/i);
+    if(req.method==="POST" && joinLobby) {
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const l=await c.query("SELECT lobby_id,status FROM lobbies WHERE lobby_id=$1 FOR UPDATE",[joinLobby[1]]);
+        if(!l.rowCount || l.rows[0].status!=="open"){await c.query("ROLLBACK");return json(res,404,{error:"Open lobby not found."});}
+        const existing=await c.query("SELECT lobby_id FROM lobby_members WHERE account_id=$1 AND left_at IS NULL",[me]);
+        if(existing.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"You are already in an active lobby."});}
+        const counts=await c.query("SELECT team,count(*)::int AS n FROM lobby_members WHERE lobby_id=$1 AND left_at IS NULL GROUP BY team",[joinLobby[1]]);
+        const count=counts.reduce((n,x)=>n+x.n,0); if(count>=10){await c.query("ROLLBACK");return json(res,409,{error:"Lobby is full."});}
+        const n1=counts.find(x=>x.team===1)?.n||0, n2=counts.find(x=>x.team===2)?.n||0;
+        const team=n1<=n2?1:2; if((team===1?n1:n2)>=5){await c.query("ROLLBACK");return json(res,409,{error:"Both teams are full."});}
+        await c.query("INSERT INTO lobby_members(lobby_id,account_id,team,ready) VALUES($1,$2,$3,false)",[joinLobby[1],me,team]);
+        await c.query("COMMIT"); return json(res,200,{status:"joined",team});
+      }catch(e){await c.query("ROLLBACK");if(e.code==="23505")return json(res,409,{error:"You are already in an active lobby."});throw e;}finally{c.release();}
+    }
+    const leaveLobby=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})\/leave$/i);
+    if(req.method==="POST" && leaveLobby) {
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const l=await c.query("SELECT lobby_id,host_id,status FROM lobbies WHERE lobby_id=$1 FOR UPDATE",[leaveLobby[1]]);
+        if(!l.rowCount || l.rows[0].status!=="open"){await c.query("ROLLBACK");return json(res,404,{error:"Open lobby not found."});}
+        const gone=await c.query("UPDATE lobby_members SET left_at=now(),ready=false WHERE lobby_id=$1 AND account_id=$2 AND left_at IS NULL RETURNING account_id",[leaveLobby[1],me]);
+        if(!gone.rowCount){await c.query("ROLLBACK");return json(res,404,{error:"You are not in this lobby."});}
+        if(BigInt(l.rows[0].host_id)===me){
+          const next=await c.query("SELECT account_id FROM lobby_members WHERE lobby_id=$1 AND left_at IS NULL ORDER BY joined_at LIMIT 1",[leaveLobby[1]]);
+          if(next.rowCount) await c.query("UPDATE lobbies SET host_id=$2 WHERE lobby_id=$1",[leaveLobby[1],next.rows[0].account_id]);
+          else await c.query("UPDATE lobbies SET status='closed' WHERE lobby_id=$1",[leaveLobby[1]]);
+        }
+        await c.query("COMMIT"); return json(res,200,{status:"left"});
+      }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+    }
+    const readyLobby=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})\/ready$/i);
+    if(req.method==="PATCH" && readyLobby) {
+      const b=await body(req); if(typeof b.ready!=="boolean") return json(res,400,{error:"ready must be true or false."});
+      const q=await pool.query("UPDATE lobby_members m SET ready=$3 FROM lobbies l WHERE m.lobby_id=$1 AND m.account_id=$2 AND m.left_at IS NULL AND l.lobby_id=m.lobby_id AND l.status='open' RETURNING m.ready",[readyLobby[1],me,b.ready]);
+      return q.rowCount?json(res,200,{ready:q.rows[0].ready}):json(res,404,{error:"Open lobby membership not found."});
+    }
+    const startLobby=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})\/start$/i);
+    if(req.method==="POST" && startLobby) {
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const l=await c.query("SELECT lobby_id,host_id,queue_type,status FROM lobbies WHERE lobby_id=$1 FOR UPDATE",[startLobby[1]]);
+        if(!l.rowCount || l.rows[0].status!=="open"){await c.query("ROLLBACK");return json(res,404,{error:"Open lobby not found."});}
+        if(BigInt(l.rows[0].host_id)!==me){await c.query("ROLLBACK");return json(res,403,{error:"Only the lobby host can start the match."});}
+        const members=await c.query("SELECT account_id,team,ready FROM lobby_members WHERE lobby_id=$1 AND left_at IS NULL ORDER BY joined_at",[startLobby[1]]);
+        if(members.rowCount!==10 || members.rows.some(x=>!x.ready) || members.rows.filter(x=>x.team===1).length!==5 || members.rows.filter(x=>x.team===2).length!==5){await c.query("ROLLBACK");return json(res,409,{error:"A match requires 10 ready players, exactly 5 on each team."});}
+        const m=await c.query("INSERT INTO matches(queue_type,status) VALUES($1,'created') RETURNING match_id",[l.rows[0].queue_type]);
+        for(const p of members.rows) await c.query("INSERT INTO match_players(match_id,account_id,team) VALUES($1,$2,$3)",[m.rows[0].match_id,p.account_id,p.team]);
+        await c.query("UPDATE lobbies SET status='in_match' WHERE lobby_id=$1",[startLobby[1]]);
+        await c.query("COMMIT"); return json(res,201,{status:"match_created",matchId:m.rows[0].match_id});
+      }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+    }
+
     return json(res,404,{error:"Route not found."});
   } catch(e) { if(e.message==="BODY_TOO_LARGE") return json(res,413,{error:"Request too large."}); if(e instanceof SyntaxError) return json(res,400,{error:"Invalid JSON."}); console.error(e); return json(res,500,{error:"Internal server error."}); }
 };
