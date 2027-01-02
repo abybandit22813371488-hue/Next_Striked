@@ -66,7 +66,7 @@ const route = async (req, res) => {
       return json(res,200,{account:{id:String(q.rows[0].account_id),nickname:q.rows[0].nickname,createdAt:q.rows[0].created_at}});
     }
     if(req.method==="GET" && url.pathname==="/v1/players") {
-      const id=url.searchParams.get("id"); if(!/^\\d{7,}$/.test(id||"")) return json(res,400,{error:"Pass a numeric account id."});
+      const id=url.searchParams.get("id"); if(!/^\d{7,}$/.test(id||"")) return json(res,400,{error:"Pass a numeric account id."});
       const q=await pool.query("SELECT account_id,nickname FROM accounts WHERE account_id=$1",[id]);
       return q.rowCount?json(res,200,{player:{id:String(q.rows[0].account_id),nickname:q.rows[0].nickname}}):json(res,404,{error:"Player not found."});
     }
@@ -90,7 +90,7 @@ const route = async (req, res) => {
       const q=await pool.query("SELECT r.request_id,r.sender_id,r.receiver_id,r.created_at,a.nickname AS sender_nickname,b.nickname AS receiver_nickname FROM friend_requests r JOIN accounts a ON a.account_id=r.sender_id JOIN accounts b ON b.account_id=r.receiver_id WHERE r.status='pending' AND (r.sender_id=$1 OR r.receiver_id=$1) ORDER BY r.created_at DESC",[me]);
       return json(res,200,{requests:q.rows.map(x=>({id:String(x.request_id),sender:{id:String(x.sender_id),nickname:x.sender_nickname},receiver:{id:String(x.receiver_id),nickname:x.receiver_nickname},createdAt:x.created_at}))});
     }
-    const accept=url.pathname.match(/^\\/v1\\/friend-requests\\/(\\d+)\\/accept$/);
+    const accept=url.pathname.match(/^\/v1\/friend-requests\/(\d+)\/accept$/);
     if(req.method==="POST" && accept) {
       const c=await pool.connect(); try{
         await c.query("BEGIN");
@@ -102,14 +102,14 @@ const route = async (req, res) => {
         await c.query("COMMIT"); return json(res,200,{status:"accepted"});
       }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
     }
-    const decline=url.pathname.match(/^\\/v1\\/friend-requests\\/(\\d+)\\/decline$/);
+    const decline=url.pathname.match(/^\/v1\/friend-requests\/(\d+)\/decline$/);
     if(req.method==="POST" && decline) {
       const q=await pool.query("UPDATE friend_requests SET status='declined',updated_at=now() WHERE request_id=$1 AND receiver_id=$2 AND status='pending' RETURNING request_id",[decline[1],me]);
       return q.rowCount?json(res,200,{status:"declined"}):json(res,404,{error:"Pending request not found."});
     }
     if(req.method==="DELETE" && url.pathname.startsWith("/v1/friends/")) {
       const raw=url.pathname.slice("/v1/friends/".length); let target;
-      try{if(!/^\\d{7,}$/.test(raw)) throw new Error(); target=BigInt(raw);}catch{return json(res,400,{error:"Invalid account id."});}
+      try{if(!/^\d{7,}$/.test(raw)) throw new Error(); target=BigInt(raw);}catch{return json(res,400,{error:"Invalid account id."});}
       if(target===me) return json(res,400,{error:"Invalid friend id."});
       const low=me<target?me:target, high=me<target?target:me;
       const c=await pool.query("DELETE FROM friendships WHERE account_low=$1 AND account_high=$2 RETURNING account_low",[low,high]);
