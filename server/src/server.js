@@ -102,6 +102,19 @@ const route = async (req, res) => {
         await c.query("COMMIT"); return json(res,200,{status:"accepted"});
       }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
     }
+    const decline=url.pathname.match(/^\\/v1\\/friend-requests\\/(\\d+)\\/decline$/);
+    if(req.method==="POST" && decline) {
+      const q=await pool.query("UPDATE friend_requests SET status='declined',updated_at=now() WHERE request_id=$1 AND receiver_id=$2 AND status='pending' RETURNING request_id",[decline[1],me]);
+      return q.rowCount?json(res,200,{status:"declined"}):json(res,404,{error:"Pending request not found."});
+    }
+    if(req.method==="DELETE" && url.pathname.startsWith("/v1/friends/")) {
+      const raw=url.pathname.slice("/v1/friends/".length); let target;
+      try{if(!/^\\d{7,}$/.test(raw)) throw new Error(); target=BigInt(raw);}catch{return json(res,400,{error:"Invalid account id."});}
+      if(target===me) return json(res,400,{error:"Invalid friend id."});
+      const low=me<target?me:target, high=me<target?target:me;
+      const c=await pool.query("DELETE FROM friendships WHERE account_low=$1 AND account_high=$2 RETURNING account_low",[low,high]);
+      return c.rowCount?json(res,200,{status:"removed"}):json(res,404,{error:"Friendship not found."});
+    }
     if(req.method==="GET" && url.pathname==="/v1/friends") {
       const q=await pool.query("SELECT a.account_id,a.nickname FROM friendships f JOIN accounts a ON a.account_id=CASE WHEN f.account_low=$1 THEN f.account_high ELSE f.account_low END WHERE f.account_low=$1 OR f.account_high=$1 ORDER BY a.nickname",[me]);
       return json(res,200,{friends:q.rows.map(x=>({id:String(x.account_id),nickname:x.nickname,status:"unknown"})),presenceNote:"Live online status requires the realtime presence gateway."});
