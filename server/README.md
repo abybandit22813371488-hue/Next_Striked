@@ -7,6 +7,7 @@ Apply migrations in order to PostgreSQL 15 or newer. The first migration is:
 
 - `db/migrations/001_initial_schema.sql`
 - `db/migrations/002_lobbies.sql`
+- `db/migrations/003_lobby_invites.sql`
 
 It defines:
 - Permanent account IDs generated from 1000000 upward.
@@ -52,3 +53,11 @@ All endpoints below require `Authorization: Bearer <token>`.
 - `POST /v1/lobbies/:lobbyId/start` — host-only; creates a match record only when exactly ten players are present, five per team, and all are ready.
 
 These endpoints create lobby and match records; they do not start a live game server, provide real-time updates, or implement friend invitations yet. Apply migration 002 before using lobby endpoints.
+
+- `POST /v1/lobbies/:lobbyId/invites` — JSON `{"accountId":"1000001"}`; lobby members can invite friends only.
+- `GET /v1/lobby-invites` — list pending invitations received by the current account.
+- `POST /v1/lobby-invites/:inviteId/accept` — accept and join the invited lobby.
+- `POST /v1/lobby-invites/:inviteId/decline` — decline an invitation.
+- `PATCH /v1/lobbies/:lobbyId/team` — JSON `{"team":2}`; switch to team 1 or 2 if it has a free slot. Changing team clears ready status.
+
+Lobby invitations are stored server-side. Only existing friends can be invited; only the invited account can accept or decline. Apply migration 003 after migrations 001 and 002.
