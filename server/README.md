@@ -6,6 +6,7 @@ This folder begins the server-side data layer. It is not yet a running public ba
 Apply migrations in order to PostgreSQL 15 or newer. The first migration is:
 
 - `db/migrations/001_initial_schema.sql`
+- `db/migrations/002_lobbies.sql`
 
 It defines:
 - Permanent account IDs generated from 1000000 upward.
@@ -38,3 +39,16 @@ The client must call authenticated API endpoints. It must never connect to Postg
 
 ## Current limitation
 The schema is a foundation only. A deployable API, live presence service, authoritative multiplayer servers, authentication, and integration tests still need implementation and hosting. No online feature should be advertised as working until those services are deployed and tested.
+
+## Lobby API (implemented foundation)
+
+All endpoints below require `Authorization: Bearer <token>`.
+
+- `POST /v1/lobbies` — JSON `{"queueType":"ranked_5v5"}`; supported types: `ranked_5v5`, `faceit_5v5`, `team_deathmatch`, `private`. Creates a lobby and places its host on team 1.
+- `GET /v1/lobbies/:lobbyId` — lobby details and active members.
+- `POST /v1/lobbies/:lobbyId/join` — joins the smaller team, up to five players per team.
+- `POST /v1/lobbies/:lobbyId/leave` — leaves an open lobby; host is transferred to the oldest remaining member.
+- `PATCH /v1/lobbies/:lobbyId/ready` — JSON `{"ready":true}` or `false`.
+- `POST /v1/lobbies/:lobbyId/start` — host-only; creates a match record only when exactly ten players are present, five per team, and all are ready.
+
+These endpoints create lobby and match records; they do not start a live game server, provide real-time updates, or implement friend invitations yet. Apply migration 002 before using lobby endpoints.
