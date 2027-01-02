@@ -8,6 +8,7 @@ Apply migrations in order to PostgreSQL 15 or newer. The first migration is:
 - `db/migrations/001_initial_schema.sql`
 - `db/migrations/002_lobbies.sql`
 - `db/migrations/003_lobby_invites.sql`
+- `db/migrations/004_matchmaking.sql`
 
 It defines:
 - Permanent account IDs generated from 1000000 upward.
@@ -61,3 +62,15 @@ These endpoints create lobby and match records; they do not start a live game se
 - `PATCH /v1/lobbies/:lobbyId/team` — JSON `{"team":2}`; switch to team 1 or 2 if it has a free slot. Changing team clears ready status.
 
 Lobby invitations are stored server-side. Only existing friends can be invited; only the invited account can accept or decline. Apply migration 003 after migrations 001 and 002.
+
+## Ranked matchmaking API (foundation)
+
+All routes require a bearer access token.
+
+- `POST /v1/matchmaking/queue` — JSON `{"mode":"standard"}` or `{"mode":"faceit"}`. Enters the separate standard MMR or FACEIT Elo queue.
+- `GET /v1/matchmaking/status` — returns the current waiting entry or the latest matched entry.
+- `DELETE /v1/matchmaking/queue` — cancels the caller's waiting entry.
+
+The current prototype searches for ten waiting players in the same rating mode within 250 rating points of the joining player's rating snapshot. When ten are found, it creates a match record and balances teams by alternating players in rating order. Standard and FACEIT queues never mix. A player must leave their lobby before queueing.
+
+This is matchmaking record creation only. It does not launch a live dedicated server, reserve a server, or update ratings after a match. Match results and rating changes must later be accepted only from a trusted authoritative game server, never from a game client.
