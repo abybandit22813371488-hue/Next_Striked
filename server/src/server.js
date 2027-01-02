@@ -192,6 +192,77 @@ const route = async (req, res) => {
       }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
     }
 
+
+    if(req.method==="GET" && url.pathname==="/v1/lobby-invites") {
+      const q=await pool.query("SELECT i.invite_id,i.lobby_id,i.inviter_id,i.created_at,a.nickname AS inviter_nickname,l.queue_type FROM lobby_invites i JOIN accounts a ON a.account_id=i.inviter_id JOIN lobbies l ON l.lobby_id=i.lobby_id WHERE i.invitee_id=$1 AND i.status='pending' AND l.status='open' ORDER BY i.created_at DESC",[me]);
+      return json(res,200,{invites:q.rows.map(x=>({id:String(x.invite_id),lobbyId:x.lobby_id,inviter:{id:String(x.inviter_id),nickname:x.inviter_nickname},queueType:x.queue_type,createdAt:x.created_at}))});
+    }
+    const inviteLobby=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})\/invites$/i);
+    if(req.method==="POST" && inviteLobby) {
+      const b=await body(req); let target;
+      try{if(!/^\d{7,}$/.test(String(b.accountId||""))) throw new Error(); target=BigInt(b.accountId);}catch{return json(res,400,{error:"Invalid accountId."});}
+      if(target===me) return json(res,400,{error:"You cannot invite yourself."});
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const l=await c.query("SELECT lobby_id,status FROM lobbies WHERE lobby_id=$1 FOR UPDATE",[inviteLobby[1]]);
+        if(!l.rowCount || l.rows[0].status!=="open"){await c.query("ROLLBACK");return json(res,404,{error:"Open lobby not found."});}
+        const member=await c.query("SELECT 1 FROM lobby_members WHERE lobby_id=$1 AND account_id=$2 AND left_at IS NULL",[inviteLobby[1],me]);
+        if(!member.rowCount){await c.query("ROLLBACK");return json(res,403,{error:"Only lobby members can invite players."});}
+        const friend=await c.query("SELECT 1 FROM friendships WHERE account_low=LEAST($1::bigint,$2::bigint) AND account_high=GREATEST($1::bigint,$2::bigint)",[me,target]);
+        if(!friend.rowCount){await c.query("ROLLBACK");return json(res,403,{error:"You can invite friends only."});}
+        const exists=await c.query("SELECT account_id FROM accounts WHERE account_id=$1",[target]);
+        if(!exists.rowCount){await c.query("ROLLBACK");return json(res,404,{error:"Player not found."});}
+        const count=await c.query("SELECT count(*)::int AS n FROM lobby_members WHERE lobby_id=$1 AND left_at IS NULL",[inviteLobby[1]]);
+        if(count.rows[0].n>=10){await c.query("ROLLBACK");return json(res,409,{error:"Lobby is full."});}
+        const active=await c.query("SELECT 1 FROM lobby_members WHERE account_id=$1 AND left_at IS NULL",[target]);
+        if(active.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"Player is already in a lobby."});}
+        const old=await c.query("SELECT invite_id FROM lobby_invites WHERE lobby_id=$1 AND invitee_id=$2 AND status='pending'",[inviteLobby[1],target]);
+        if(old.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"Invitation already pending."});}
+        const inv=await c.query("INSERT INTO lobby_invites(lobby_id,inviter_id,invitee_id) VALUES($1,$2,$3) RETURNING invite_id",[inviteLobby[1],me,target]);
+        await c.query("COMMIT"); return json(res,201,{inviteId:String(inv.rows[0].invite_id),status:"pending"});
+      }catch(e){await c.query("ROLLBACK");if(e.code==="23505")return json(res,409,{error:"Invitation already pending."});throw e;}finally{c.release();}
+    }
+    const acceptInvite=url.pathname.match(/^\/v1\/lobby-invites\/(\d+)\/accept$/);
+    if(req.method==="POST" && acceptInvite) {
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const inv=await c.query("SELECT invite_id,lobby_id FROM lobby_invites WHERE invite_id=$1 AND invitee_id=$2 AND status='pending' FOR UPDATE",[acceptInvite[1],me]);
+        if(!inv.rowCount){await c.query("ROLLBACK");return json(res,404,{error:"Pending invitation not found."});}
+        const l=await c.query("SELECT lobby_id,status FROM lobbies WHERE lobby_id=$1 FOR UPDATE",[inv.rows[0].lobby_id]);
+        if(!l.rowCount || l.rows[0].status!=="open"){await c.query("UPDATE lobby_invites SET status='expired' WHERE invite_id=$1",[acceptInvite[1]]);await c.query("COMMIT");return json(res,410,{error:"Lobby is no longer open."});}
+        const active=await c.query("SELECT 1 FROM lobby_members WHERE account_id=$1 AND left_at IS NULL",[me]);
+        if(active.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"Leave your current lobby before accepting."});}
+        const counts=await c.query("SELECT team,count(*)::int AS n FROM lobby_members WHERE lobby_id=$1 AND left_at IS NULL GROUP BY team",[inv.rows[0].lobby_id]);
+        const n1=counts.find(x=>x.team===1)?.n||0,n2=counts.find(x=>x.team===2)?.n||0;
+        if(n1+n2>=10){await c.query("ROLLBACK");return json(res,409,{error:"Lobby is full."});}
+        const team=n1<=n2?1:2;
+        await c.query("INSERT INTO lobby_members(lobby_id,account_id,team,ready) VALUES($1,$2,$3,false)",[inv.rows[0].lobby_id,me,team]);
+        await c.query("UPDATE lobby_invites SET status='accepted' WHERE invite_id=$1",[acceptInvite[1]]);
+        await c.query("COMMIT");return json(res,200,{status:"joined",lobbyId:inv.rows[0].lobby_id,team});
+      }catch(e){await c.query("ROLLBACK");if(e.code==="23505")return json(res,409,{error:"You are already in a lobby."});throw e;}finally{c.release();}
+    }
+    const declineInvite=url.pathname.match(/^\/v1\/lobby-invites\/(\d+)\/decline$/);
+    if(req.method==="POST" && declineInvite) {
+      const q=await pool.query("UPDATE lobby_invites SET status='declined' WHERE invite_id=$1 AND invitee_id=$2 AND status='pending' RETURNING invite_id",[declineInvite[1],me]);
+      return q.rowCount?json(res,200,{status:"declined"}):json(res,404,{error:"Pending invitation not found."});
+    }
+    const changeTeam=url.pathname.match(/^\/v1\/lobbies\/([0-9a-f-]{36})\/team$/i);
+    if(req.method==="PATCH" && changeTeam) {
+      const b=await body(req),team=Number(b.team);
+      if(![1,2].includes(team)) return json(res,400,{error:"team must be 1 or 2."});
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        const l=await c.query("SELECT status FROM lobbies WHERE lobby_id=$1 FOR UPDATE",[changeTeam[1]]);
+        if(!l.rowCount || l.rows[0].status!=="open"){await c.query("ROLLBACK");return json(res,404,{error:"Open lobby not found."});}
+        const current=await c.query("SELECT team FROM lobby_members WHERE lobby_id=$1 AND account_id=$2 AND left_at IS NULL FOR UPDATE",[changeTeam[1],me]);
+        if(!current.rowCount){await c.query("ROLLBACK");return json(res,404,{error:"You are not in this lobby."});}
+        const count=await c.query("SELECT count(*)::int AS n FROM lobby_members WHERE lobby_id=$1 AND team=$2 AND left_at IS NULL",[changeTeam[1],team]);
+        if(current.rows[0].team!==team && count.rows[0].n>=5){await c.query("ROLLBACK");return json(res,409,{error:"That team is full."});}
+        await c.query("UPDATE lobby_members SET team=$3,ready=false WHERE lobby_id=$1 AND account_id=$2",[changeTeam[1],me,team]);
+        await c.query("COMMIT");return json(res,200,{status:"team_changed",team,ready:false});
+      }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+    }
+
     return json(res,404,{error:"Route not found."});
   } catch(e) { if(e.message==="BODY_TOO_LARGE") return json(res,413,{error:"Request too large."}); if(e instanceof SyntaxError) return json(res,400,{error:"Invalid JSON."}); console.error(e); return json(res,500,{error:"Internal server error."}); }
 };
