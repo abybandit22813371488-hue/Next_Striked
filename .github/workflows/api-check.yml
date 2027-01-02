@@ -1,0 +1,24 @@
+name: NEXT STRIKE API checks
+
+on:
+  push:
+    paths:
+      - "server/**"
+      - ".github/workflows/api-check.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/api-check.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check server JavaScript syntax
+        run: node --check server/src/server.js
+      - name: Validate package metadata
+        run: node -e "const p=require('./server/package.json'); if(p.engines.node !== '>=20') process.exit(1); console.log(p.name, p.version)"
