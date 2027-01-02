@@ -263,6 +263,47 @@ const route = async (req, res) => {
       }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
     }
 
+
+    if(req.method==="POST" && url.pathname==="/v1/matchmaking/queue") {
+      const b=await body(req), mode=b.mode;
+      if(!["standard","faceit"].includes(mode)) return json(res,400,{error:"mode must be standard or faceit."});
+      const queueType=mode==="standard"?"ranked_5v5":"faceit_5v5";
+      const c=await pool.connect(); try{
+        await c.query("BEGIN");
+        await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[mode]);
+        const rating=await c.query("SELECT rating_value FROM player_ratings WHERE account_id=$1 AND rating_mode=$2",[me,mode]);
+        if(!rating.rowCount){await c.query("ROLLBACK");return json(res,404,{error:"Player rating not found."});}
+        const activeLobby=await c.query("SELECT 1 FROM lobby_members WHERE account_id=$1 AND left_at IS NULL",[me]);
+        if(activeLobby.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"Leave your lobby before entering matchmaking."});}
+        const active=await c.query("SELECT queue_id,status,match_id FROM matchmaking_queue WHERE account_id=$1 AND status IN ('waiting','matched') ORDER BY queued_at DESC LIMIT 1",[me]);
+        if(active.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"You already have an active matchmaking entry.",queueId:String(active.rows[0].queue_id),status:active.rows[0].status,matchId:active.rows[0].match_id});}
+        const ins=await c.query("INSERT INTO matchmaking_queue(account_id,rating_mode,rating_snapshot) VALUES($1,$2,$3) RETURNING queue_id,queued_at",[me,mode,rating.rows[0].rating_value]);
+        const poolRows=await c.query("SELECT queue_id,account_id,rating_snapshot,queued_at FROM matchmaking_queue WHERE rating_mode=$1 AND status='waiting' AND rating_snapshot BETWEEN $2-250 AND $2+250 ORDER BY queued_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED",[mode,rating.rows[0].rating_value]);
+        if(poolRows.rowCount<10){
+          await c.query("COMMIT");return json(res,202,{status:"waiting",queueId:String(ins.rows[0].queue_id),mode,playersFound:poolRows.rowCount,playersNeeded:10});
+        }
+        const players=[...poolRows.rows].sort((a,b)=>b.rating_snapshot-a.rating_snapshot);
+        const team1=[0,3,4,7,8], team2=[1,2,5,6,9];
+        const match=await c.query("INSERT INTO matches(queue_type,status) VALUES($1,'created') RETURNING match_id",[queueType]);
+        for(let i=0;i<players.length;i++){
+          const team=team1.includes(i)?1:2;
+          await c.query("INSERT INTO match_players(match_id,account_id,team) VALUES($1,$2,$3)",[match.rows[0].match_id,players[i].account_id,team]);
+        }
+        const ids=players.map(p=>p.queue_id);
+        await c.query("UPDATE matchmaking_queue SET status='matched',match_id=$2,matched_at=now() WHERE queue_id=ANY($1::bigint[])",[ids,match.rows[0].match_id]);
+        await c.query("COMMIT");
+        return json(res,201,{status:"matched",queueId:String(ins.rows[0].queue_id),matchId:match.rows[0].match_id,mode,players:players.map((p,i)=>({accountId:String(p.account_id),rating:p.rating_snapshot,team:team1.includes(i)?1:2}))});
+      }catch(e){await c.query("ROLLBACK");if(e.code==="23505")return json(res,409,{error:"You already have an active queue entry."});throw e;}finally{c.release();}
+    }
+    if(req.method==="GET" && url.pathname==="/v1/matchmaking/status") {
+      const q=await pool.query("SELECT queue_id,rating_mode,status,match_id,queued_at,matched_at FROM matchmaking_queue WHERE account_id=$1 AND status IN ('waiting','matched') ORDER BY queued_at DESC LIMIT 1",[me]);
+      return q.rowCount?json(res,200,{queue:{id:String(q.rows[0].queue_id),mode:q.rows[0].rating_mode,status:q.rows[0].status,matchId:q.rows[0].match_id,queuedAt:q.rows[0].queued_at,matchedAt:q.rows[0].matched_at}}):json(res,200,{queue:null});
+    }
+    if(req.method==="DELETE" && url.pathname==="/v1/matchmaking/queue") {
+      const q=await pool.query("UPDATE matchmaking_queue SET status='cancelled' WHERE account_id=$1 AND status='waiting' RETURNING queue_id",[me]);
+      return q.rowCount?json(res,200,{status:"cancelled",queueId:String(q.rows[0].queue_id)}):json(res,404,{error:"No waiting queue entry found."});
+    }
+
     return json(res,404,{error:"Route not found."});
   } catch(e) { if(e.message==="BODY_TOO_LARGE") return json(res,413,{error:"Request too large."}); if(e instanceof SyntaxError) return json(res,400,{error:"Invalid JSON."}); console.error(e); return json(res,500,{error:"Internal server error."}); }
 };
