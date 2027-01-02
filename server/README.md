@@ -52,7 +52,7 @@ All endpoints below require `Authorization: Bearer <token>`.
 - `PATCH /v1/lobbies/:lobbyId/ready` — JSON `{"ready":true}` or `false`.
 - `POST /v1/lobbies/:lobbyId/start` — host-only; creates a match record only when exactly ten players are present, five per team, and all are ready.
 
-These endpoints create lobby and match records; they do not start a live game server, provide real-time updates, or implement friend invitations yet. Apply migration 002 before using lobby endpoints.
+These endpoints create lobby and match records; they do not start a live game server or provide real-time updates. Apply migrations 001–003 before using the full lobby API.
 
 - `POST /v1/lobbies/:lobbyId/invites` — JSON `{"accountId":"1000001"}`; lobby members can invite friends only.
 - `GET /v1/lobby-invites` — list pending invitations received by the current account.
