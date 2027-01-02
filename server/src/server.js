@@ -275,7 +275,7 @@ const route = async (req, res) => {
         if(!rating.rowCount){await c.query("ROLLBACK");return json(res,404,{error:"Player rating not found."});}
         const activeLobby=await c.query("SELECT 1 FROM lobby_members WHERE account_id=$1 AND left_at IS NULL",[me]);
         if(activeLobby.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"Leave your lobby before entering matchmaking."});}
-        const active=await c.query("SELECT queue_id,status,match_id FROM matchmaking_queue WHERE account_id=$1 AND status IN ('waiting','matched') ORDER BY queued_at DESC LIMIT 1",[me]);
+        const active=await c.query("SELECT queue_id,status,match_id FROM matchmaking_queue WHERE account_id=$1 AND status='waiting' ORDER BY queued_at DESC LIMIT 1",[me]);
         if(active.rowCount){await c.query("ROLLBACK");return json(res,409,{error:"You already have an active matchmaking entry.",queueId:String(active.rows[0].queue_id),status:active.rows[0].status,matchId:active.rows[0].match_id});}
         const ins=await c.query("INSERT INTO matchmaking_queue(account_id,rating_mode,rating_snapshot) VALUES($1,$2,$3) RETURNING queue_id,queued_at",[me,mode,rating.rows[0].rating_value]);
         const poolRows=await c.query("SELECT queue_id,account_id,rating_snapshot,queued_at FROM matchmaking_queue WHERE rating_mode=$1 AND status='waiting' AND rating_snapshot BETWEEN $2-250 AND $2+250 ORDER BY queued_at ASC LIMIT 10 FOR UPDATE SKIP LOCKED",[mode,rating.rows[0].rating_value]);
